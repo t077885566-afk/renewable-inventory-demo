@@ -8,7 +8,7 @@ const table=(heads,rows)=>`<div class="scroll"><table><thead><tr>${heads.map(h=>
 const btn=(action,id,label)=>`<button type="button" data-action="${action}" data-id="${esc(id)}">${label}</button>`;
 const form=(id,body)=>`<form id="${id}">${body}<button type="submit">儲存</button></form>`;
 const section=(title,body)=>`<section><h2>${title}</h2>${body}</section>`;
-let edit={},selectedCategory='CB';
+let edit={},selectedCategory='CB',selectedWarehouse='W-1';
 const routes={home:'首頁',categories:'分類管理',items:'品號主檔',warehouses:'倉庫管理',maintenance:'資料維護'};
 function bind(id,fn){$(id).onsubmit=e=>{e.preventDefault();try{const v=Object.fromEntries(new FormData(e.target));tx(s=>fn(s,v));edit={};render()}catch(err){alert(err.message)}}}
 function route(){const k=window.location.hash.slice(1);return Object.hasOwn(routes,k)?k:'home'}
@@ -45,13 +45,17 @@ function listing(){const q=$('search').value.toLowerCase();$('itemList').innerHT
 for(const id of ['search','filterCat'])$(id).oninput=listing;listing();
 }
 if(page==='warehouses'){
-const l=s.locations.find(x=>x.id===edit.loc)||{},w=s.warehouses.find(x=>x.id===edit.wh);
-m.innerHTML+=section('新增總倉／專案',form('wh',select('type','類型',[['main','總倉'],['project','專案倉']])+field('name','名稱')+field('site','站點')+field('owner','負責人')+field('date','起始日',today(),'date')));
-if(w)m.innerHTML+=section('倉庫改名',form('rename',field('name','名稱',w.name)));
-m.innerHTML+=section('倉庫清單',table(['代碼','名稱','類型','站點','負責人','起始日','狀態','操作'],s.warehouses.map(w=>[esc(w.id),esc(w.name),w.type==='main'?'總倉':'專案倉',esc(w.site),esc(w.owner),esc(w.date),w.status==='active'?(w.type==='main'?'啟用':'進行中'):'已結案',btn('wh',w.id,'改名')+(w.type==='project'&&w.status==='active'?' '+btn('close',w.id,'結案'):'')])));
-m.innerHTML+=section('儲位管理',form('loc',select('warehouse','倉庫',s.warehouses.filter(w=>w.status==='active'&&(!l.id||w.id===l.warehouse)).map(w=>[w.id,w.name]),l.warehouse)+field('name','儲位名稱',l.name)+select('purpose','用途',['新品','餘料','短料','一般'].map(x=>[x,x]),l.purpose))+table(['倉庫','儲位','用途','狀態','操作'],s.locations.map(l=>[esc(s.warehouses.find(w=>w.id===l.warehouse)?.name),esc(l.name),esc(l.purpose),l.active?'啟用':'停用',btn('loc',l.id,'編輯')+' '+btn('toggleLoc',l.id,l.active?'停用':'啟用')])));
-bind('wh',(s,v)=>warehouse(s,v));bind('loc',(s,v)=>location(s,v,edit.loc));
-if(w)bind('rename',(s,v)=>{assert(v.name.trim(),'名稱必填');s.warehouses.find(x=>x.id===w.id).name=v.name.trim()});
+const w=s.warehouses.find(x=>x.id===edit.wh),selected=s.warehouses.find(x=>x.id===selectedWarehouse)||s.warehouses[0],l=s.locations.find(x=>x.id===edit.loc&&x.warehouse===selected?.id)||{};
+m.innerHTML+=section('倉庫清單','<div class="actions">'+btn('newWarehouse','','＋ 新建實體倉庫')+' '+btn('newProject','','＋ 新建專案倉')+'</div>'+table(['代碼','名稱','類型','站點','負責人','起始日','狀態','操作'],s.warehouses.map(w=>[esc(w.id),esc(w.name),w.type==='main'?'實體倉庫':'專案倉',esc(w.site),esc(w.owner),esc(w.date),w.status==='active'?(w.type==='main'?'啟用':'進行中'):'已結案',btn('chooseWarehouse',w.id,w.id===selected?.id?'目前選擇':'選擇')+' '+btn('wh',w.id,'編輯')+(w.type==='project'&&w.status==='active'?' '+btn('close',w.id,'結案'):'')])));
+if(edit.newWarehouse||w){
+const type=w?.type||edit.newWarehouse;
+m.innerHTML+=section(w?'編輯倉庫':type==='main'?'新建實體倉庫':'新建專案倉',form('wh','<label>倉庫類型<input readonly value="'+(type==='main'?'實體倉庫':'專案倉')+'"></label>'+field('name','倉庫名稱',w?.name)+field('site','站點／地址',w?.site)+field('owner','負責人',w?.owner)+field('date','起始日',w?.date||today(),'date')));
+bind('wh',(s,v)=>{if(w){assert(v.name.trim(),'名稱必填');assert(!s.warehouses.some(a=>a.id!==w.id&&a.name===v.name.trim()),'倉庫名稱重複');Object.assign(s.warehouses.find(a=>a.id===w.id),{...v,name:v.name.trim()});selectedWarehouse=w.id}else selectedWarehouse=warehouse(s,{...v,type})});
+}
+if(selected){
+m.innerHTML+=section(esc(selected.name)+'｜儲位管理',(selected.status==='active'?'<div class="actions">'+btn('newLocation','','＋ 新建儲位')+'</div>'+form('loc','<label>所屬倉庫<input readonly value="'+esc(selected.name)+'"></label>'+field('name','儲位名稱',l.name)+select('purpose','用途',['新品','餘料','短料','一般'].map(x=>[x,x]),l.purpose||'一般')):'<p>已結案，不可新增儲位。</p>')+table(['儲位代碼','儲位名稱','用途','狀態','操作'],s.locations.filter(a=>a.warehouse===selected.id).map(a=>[esc(a.id),esc(a.name),esc(a.purpose),a.active?'啟用':'停用',selected.status==='active'?btn('loc',a.id,'編輯')+' '+btn('toggleLoc',a.id,a.active?'停用':'啟用'):''])));
+if(selected.status==='active')bind('loc',(s,v)=>location(s,{...v,warehouse:selected.id},edit.loc));
+}
 }
 if(page==='maintenance'){
 m.innerHTML+=section('本機資料備份','<div class="actions"><button id="export">匯出 JSON</button><button id="reset" class="danger">重置為示範資料</button><input id="import" type="file" accept=".json,application/json"></div><p>匯入會覆蓋本機資料，請先備份。</p>');
@@ -62,6 +66,8 @@ $('import').onchange=async e=>{try{const f=e.target.files?.[0];if(!f)return;cons
 m.onclick=e=>{const b=e.target.closest('[data-action]');if(!b)return;const {action,id}=b.dataset;try{
 if(action==='chooseCat'||action==='newSub'||action==='newCat'){if(action==='chooseCat')selectedCategory=id;edit={};render();if(action==='newSub')$('sub')?.elements.code.focus();if(action==='newCat')$('cat')?.elements.code.focus();return}
 if(action==='cat')selectedCategory=id;
+if(['newWarehouse','newProject','chooseWarehouse','newLocation'].includes(action)){if(action==='chooseWarehouse')selectedWarehouse=id;edit=action==='newWarehouse'?{newWarehouse:'main'}:action==='newProject'?{newWarehouse:'project'}:{};render();if(action==='newWarehouse'||action==='newProject')$('wh')?.elements.name.focus();if(action==='newLocation')$('loc')?.elements.name.focus();return}
+if(action==='wh')selectedWarehouse=id;
 if(['cat','sub','item','loc','wh'].includes(action)){edit={[action]:id};render();window.scrollTo(0,0);return}
 if(action==='close'&&confirm('確認結案？'))tx(s=>closeProject(s,id));
 if(action==='toggleItem')tx(s=>{const x=s.items.find(x=>x.id===id);if(x.active)assert(!s.segments.some(a=>a.item===id&&a.status!=='已用罄'&&a.length>0)&&!s.serials.some(a=>a.item===id&&a.status==='在庫')&&!s.balances.some(a=>a.item===id&&a.qty>0),'有庫存不可停用');x.active=!x.active});
