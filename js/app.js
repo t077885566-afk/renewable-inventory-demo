@@ -11,7 +11,7 @@ const section=(title,body)=>`<section><h2>${title}</h2>${body}</section>`;
 let edit={};
 const routes={home:'首頁',categories:'分類管理',items:'品號主檔',warehouses:'倉庫管理',maintenance:'資料維護'};
 function bind(id,fn){$(id).onsubmit=e=>{e.preventDefault();try{const v=Object.fromEntries(new FormData(e.target));tx(s=>fn(s,v));edit={};render()}catch(err){alert(err.message)}}}
-function route(){const k=location.hash.slice(1);return Object.hasOwn(routes,k)?k:'home'}
+function route(){const k=window.location.hash.slice(1);return Object.hasOwn(routes,k)?k:'home'}
 function render(){
 const s=load(),page=route(),m=$('main'),cats=s.categories.map(x=>[x.code,x.code+' '+x.name]),grades=[...'ABCDE'].map(x=>[x,x]);
 $('nav').innerHTML=Object.entries(routes).map(([k,v])=>`<a class="${page===k?'active':''}" href="#${k}">${v}</a>`).join('');
