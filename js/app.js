@@ -1,4 +1,6 @@
 import {load,tx,category,subcategory,item,warehouse,location,closeProject,stock,nextItem,today,OP,download,reset,save,assert} from './data.js';
+import {transact,inventory,mode,conservation} from './inventory.js';
+import {csv} from './data.js';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c]));
 const opts=(rows,value)=>rows.map(([v,t])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(t)}</option>`).join('');
@@ -9,14 +11,14 @@ const btn=(action,id,label)=>`<button type="button" data-action="${action}" data
 const form=(id,body)=>`<form id="${id}">${body}<button type="submit">儲存</button></form>`;
 const section=(title,body)=>`<section><h2>${title}</h2>${body}</section>`;
 let edit={},selectedCategory='CB',selectedWarehouse='W-1';
-const routes={home:'首頁',categories:'分類管理',items:'品號主檔',warehouses:'倉庫管理',maintenance:'資料維護'};
+const routes={home:'首頁',categories:'分類管理',items:'品號主檔',warehouses:'倉庫管理',inbound:'採購入庫',transfer:'物料調撥',returns:'專案退料',adjust:'庫存調整',inventory:'庫存查詢',logs:'異動紀錄',maintenance:'資料維護'};
 function bind(id,fn){$(id).onsubmit=e=>{e.preventDefault();try{const v=Object.fromEntries(new FormData(e.target));tx(s=>fn(s,v));edit={};render()}catch(err){alert(err.message)}}}
 function route(){const k=window.location.hash.slice(1);return Object.hasOwn(routes,k)?k:'home'}
 function render(){
 const s=load(),page=route(),m=$('main'),cats=s.categories.map(x=>[x.code,x.code+' '+x.name]);
 $('nav').innerHTML=Object.entries(routes).map(([k,v])=>`<a class="${page===k?'active':''}" href="#${k}">${v}</a>`).join('');
 m.innerHTML=`<h1>${routes[page]}</h1>`;
-if(page==='home')m.innerHTML+=section('階段一｜主檔管理',`<p>示範品號：${s.items.length} 筆；總倉：${s.warehouses.filter(w=>w.type==='main').length} 座；專案：${s.warehouses.filter(w=>w.type==='project').length} 個。</p><p>本階段提供分類、品號、倉庫及備份功能。庫存異動與盤點將在下一階段逐步加入。</p>`);
+if(page==='home')m.innerHTML+=section('階段二｜庫存異動',`<p>示範品號：${s.items.length} 筆；總倉：${s.warehouses.filter(w=>w.type==='main').length} 座；專案：${s.warehouses.filter(w=>w.type==='project').length} 個。</p><p>本階段提供入庫、調撥、退料、調整及庫存查詢。盤點於階段三加入。</p>`);
 if(page==='categories'){
 const selected=s.categories.find(x=>x.code===selectedCategory)||s.categories[0];
 const c=s.categories.find(x=>x.code===edit.cat)||{},b=s.subs.find(x=>x.code===edit.sub&&x.category===selected?.code)||{};
@@ -56,6 +58,48 @@ if(selected){
 m.innerHTML+=section(esc(selected.name)+'｜儲位管理',(selected.status==='active'?'<div class="actions">'+btn('newLocation','','＋ 新建儲位')+'</div>'+form('loc','<label>所屬倉庫<input readonly value="'+esc(selected.name)+'"></label>'+field('name','儲位名稱',l.name)+select('purpose','用途',['新品','餘料','短料','一般'].map(x=>[x,x]),l.purpose||'一般')):'<p>已結案，不可新增儲位。</p>')+table(['儲位代碼','儲位名稱','用途','狀態','操作'],s.locations.filter(a=>a.warehouse===selected.id).map(a=>[esc(a.id),esc(a.name),esc(a.purpose),a.active?'啟用':'停用',selected.status==='active'?btn('loc',a.id,'編輯')+' '+btn('toggleLoc',a.id,a.active?'停用':'啟用'):''])));
 if(selected.status==='active')bind('loc',(s,v)=>location(s,{...v,warehouse:selected.id},edit.loc));
 }
+}
+if(['inbound','transfer','returns','adjust'].includes(page)){
+const items=s.items.filter(i=>i.active&&mode(i)!=='excluded'),locations=s.locations.filter(l=>l.active&&s.warehouses.some(w=>w.id===l.warehouse&&w.status==='active'));
+const label=l=>s.warehouses.find(w=>w.id===l.warehouse)?.name+' / '+l.name;
+const kinds=page==='adjust'?[['gain','調整增加'],['loss','調整減少'],['scrap','報廢'],['consume','專案耗用']]:[[{inbound:'in',transfer:'transfer',returns:'return'}[page],routes[page]]];
+m.innerHTML+=section('新增異動單',form('movement',select('kind','異動類型',kinds)+select('item','品號',[['','請選擇'],...items.map(i=>[i.id,i.id+' '+i.name])])+'<div id="moveFields" style="display:contents"></div>'+field('note','備註／原因')));
+const f=$('movement'),box=$('moveFields');
+function redraw(){
+const i=items.find(i=>i.id===f.elements.item.value),k=f.elements.kind.value;
+if(!i){box.innerHTML='<p>請先選擇品號</p>';return}
+const m=mode(i),src=['transfer','return','loss','scrap','consume'].includes(k),dst=['in','transfer','return','gain'].includes(k);
+const eligible=(l,source)=>{const w=s.warehouses.find(w=>w.id===l.warehouse);return source?(!['return','consume'].includes(k)||w.type==='project'):(!['in','return'].includes(k)||w.type==='main')};
+const choices=source=>[['','請選擇'],...locations.filter(l=>eligible(l,source)).map(l=>[l.id,label(l)])];
+box.innerHTML=(src?select('from','來源倉庫／儲位',choices(true)):'')+(dst?select('to',k==='return'&&m==='segment'?'退回倉庫（自動分配儲位）':'目的倉庫／儲位',choices(false)):'')+'<p id="available" class="tip"></p><div id="detailFields" style="display:contents"></div>';
+function details(){
+const from=f.elements.from?.value,rows=inventory(s).filter(x=>x.item===i.id&&x.location===from);
+$('available').textContent=src?'來源帳面庫存：'+rows.reduce((a,x)=>a+x.qty,0)+' '+i.unit:'庫存單位：'+i.unit+'；採購換算：'+i.ratio;
+const area=$('detailFields'),ta=(name,title,value='')=>'<label>'+title+'<textarea name="'+name+'" rows="4">'+esc(value)+'</textarea></label>';
+if(m==='quantity')area.innerHTML=field('qty',k==='in'?'採購數量（'+i.purchase+'）':'異動數量（'+i.unit+'）',1,'number');
+else if(m==='serial')area.innerHTML=(k==='in'?field('qty','採購數量（'+i.purchase+'）',1,'number'):'')+ta('serials','序號（每行一筆）')+(src?'<p>'+esc(rows.map(x=>x.detail).join('、'))+'</p>':'');
+else if(k==='in'||k==='gain')area.innerHTML=(k==='in'?field('qty','採購捲數',1,'number'):'')+ta('lengths','每捲／段實際長度 M（每行一筆）',k==='in'?String(i.ratio):'');
+else area.innerHTML=select('segment','來源段號',[['','請選擇'],...rows.map(x=>[x.detail,x.detail+' / '+x.qty+' M / '+x.status])])+(k==='return'?ta('lengths','實際退回段長 M（每行一筆；留空表示全部耗用）'):field('qty','異動長度 M（留空為整段）','','number'));
+if(k==='in'&&m==='segment')f.elements.qty.onchange=()=>{const n=Number(f.elements.qty.value);if(Number.isInteger(n)&&n>0&&n<=1000)f.elements.lengths.value=Array(n).fill(i.ratio).join('\n')};
+}
+if(src)f.elements.from.onchange=details;details();
+}
+f.elements.item.onchange=redraw;f.elements.kind.onchange=redraw;redraw();
+f.onsubmit=e=>{e.preventDefault();try{const v=Object.fromEntries(new FormData(f));const doc=tx(s=>transact(s,v));alert('已儲存 '+doc);render()}catch(err){alert(err.message)}};
+}
+if(page==='inventory'||page==='logs'){
+const isLog=page==='logs',rows=isLog?[...s.logs].reverse():inventory(s);
+const name=id=>s.items.find(i=>i.id===id)?.name||'',unit=id=>s.items.find(i=>i.id===id)?.unit||'',place=id=>{const l=s.locations.find(l=>l.id===id);return l?(s.warehouses.find(w=>w.id===l.warehouse)?.name||'')+' / '+l.name:''};
+m.innerHTML+=section('查詢條件','<div class="actions"><input id="query" placeholder="搜尋品號、品名或單號"><select id="whFilter">'+opts([['','全部倉庫'],...s.warehouses.map(w=>[w.id,w.name])])+'</select><select id="locFilter"></select>'+(isLog?'<select id="typeFilter">'+opts([['','全部異動'],...Array.from(new Set(s.logs.map(x=>x.type))).map(x=>[x,x])])+'</select><label>起日<input id="dateFrom" type="date"></label><label>迄日<input id="dateTo" type="date"></label>':'')+'<button id="exportCsv">匯出 CSV</button></div><div id="result"></div>');
+const headers=isLog?['時間（台北）','單據','類型','品號','品名','數量','單位','明細','來源','目的','作業人員','備註']:['品號','品名','倉庫／儲位','數量','單位','段號／序號','狀態'];
+const date=x=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',dateStyle:'short',timeStyle:'medium'}).format(new Date(x));
+function filtered(){const q=$('query').value.toLowerCase(),w=$('whFilter').value,l=$('locFilter').value;return rows.filter(x=>{const ids=isLog?[x.from,x.to]:[x.location];return (x.item+name(x.item)+(x.doc||'')+(x.detail||'')).toLowerCase().includes(q)&&(!w||ids.some(id=>s.locations.some(a=>a.id===id&&a.warehouse===w)))&&(!l||ids.includes(l))&&(!isLog||((!$('typeFilter').value||x.type===$('typeFilter').value)&&(!$('dateFrom').value||date(x.time).slice(0,10)>=$('dateFrom').value)&&(!$('dateTo').value||date(x.time).slice(0,10)<=$('dateTo').value)))})}
+function values(x){return isLog?[date(x.time),x.doc,x.type,x.item,name(x.item),x.qty,unit(x.item),x.detail,place(x.from),place(x.to),x.operator,x.note]:[x.item,name(x.item),place(x.location),x.qty,unit(x.item),x.detail,x.status]}
+function listing(){$('result').innerHTML=table(headers,filtered().map(x=>values(x).map(esc)))}
+function locs(){$('locFilter').innerHTML=opts([['','全部儲位'],...s.locations.filter(l=>!$('whFilter').value||l.warehouse===$('whFilter').value).map(l=>[l.id,place(l.id)])]);listing()}
+$('whFilter').onchange=locs;for(const id of ['query','locFilter','typeFilter','dateFrom','dateTo'])if($(id))$(id).oninput=listing;locs();
+$('exportCsv').onclick=()=>download((isLog?'movements-':'inventory-')+today()+'.csv',csv([headers,...filtered().map(values)]),'text/csv;charset=utf-8');
+if(!isLog)m.insertAdjacentHTML('beforeend',section('庫存守恆檢查',table(['品號','帳面','異動累計','差異'],conservation(s).map(x=>[x.item,x.actual,x.expected,x.diff].map(esc))))); 
 }
 if(page==='maintenance'){
 m.innerHTML+=section('本機資料備份','<div class="actions"><button id="export">匯出 JSON</button><button id="reset" class="danger">重置為示範資料</button><input id="import" type="file" accept=".json,application/json"></div><p>匯入會覆蓋本機資料，請先備份。</p>');
