@@ -13,7 +13,7 @@ const routes={home:'首頁',categories:'分類管理',items:'品號主檔',wareh
 function bind(id,fn){$(id).onsubmit=e=>{e.preventDefault();try{const v=Object.fromEntries(new FormData(e.target));tx(s=>fn(s,v));edit={};render()}catch(err){alert(err.message)}}}
 function route(){const k=window.location.hash.slice(1);return Object.hasOwn(routes,k)?k:'home'}
 function render(){
-const s=load(),page=route(),m=$('main'),cats=s.categories.map(x=>[x.code,x.code+' '+x.name]),grades=[...'ABCDE'].map(x=>[x,x]);
+const s=load(),page=route(),m=$('main'),cats=s.categories.map(x=>[x.code,x.code+' '+x.name]);
 $('nav').innerHTML=Object.entries(routes).map(([k,v])=>`<a class="${page===k?'active':''}" href="#${k}">${v}</a>`).join('');
 m.innerHTML=`<h1>${routes[page]}</h1>`;
 if(page==='home')m.innerHTML+=section('階段一｜主檔管理',`<p>示範品號：${s.items.length} 筆；總倉：${s.warehouses.filter(w=>w.type==='main').length} 座；專案：${s.warehouses.filter(w=>w.type==='project').length} 個。</p><p>本階段提供分類、品號、倉庫及備份功能。庫存異動與盤點將在下一階段逐步加入。</p>`);
@@ -33,16 +33,16 @@ bind('cat',(s,v)=>{v.code=v.code.trim().toUpperCase();category(s,v,edit.cat);sel
 if(page==='items'){
 const x=s.items.find(x=>x.id===edit.item)||{};
 const fields=[['name','品名'],['unit','庫存單位'],['purchase','採購單位'],['ratio','換算率','number',1],['min','最小可用段長 M','number',0],['safety','安全庫存','number',0],['gauge','線徑 mm²','number',0],['cores','芯數','number',0],['insulation','絕緣材質'],['color','顏色'],['voltage','額定電壓'],['brand','廠牌'],['weight','單重 g','number',0],['tare','容器皮重 g','number',0],['note','備註']];
-m.innerHTML+=section(x.id?'編輯 '+esc(x.id):'新增品號','<p class="tip">品名建議：品類 + 型號 + 規格 + 顏色</p>'+form('item',select('category','類別',cats,x.category)+select('sub','子類',[],x.sub)+select('grade','管控等級',grades,x.grade)+'<p id="preview"></p>'+fields.map(([k,l,t,d])=>field(k,l,x[k]??d??'',t)).join('')));
+m.innerHTML+=section(x.id?'編輯 '+esc(x.id):'新增品號','<p class="tip">品名建議：品類 + 型號 + 規格 + 顏色</p>'+form('item',select('category','類別',cats,x.category)+select('sub','子類',[],x.sub)+ '<label>品號<input id="preview" readonly aria-readonly="true"></label>'+fields.map(([k,l,t,d])=>field(k,l,x[k]??d??'',t)).join('')));
 const f=$('item');
-if(!x.id){f.elements.grade.insertAdjacentHTML('afterbegin','<option value="" selected>請選擇管控等級</option>');f.elements.grade.value='';f.elements.grade.required=true;}
-function refresh(first=false){const b=s.subs.find(b=>b.code===f.elements['sub'].value);$('preview').textContent=x.id|| (b?nextItem(s,b.category,b.code):'請先新增子類別')}
+function refresh(first=false){const b=s.subs.find(b=>b.code===f.elements['sub'].value);$('preview').value=x.id|| (b?nextItem(s,b.category,b.code):'請先新增子類別')}
 function update(first=false){const subs=s.subs.filter(b=>b.category===f.elements['category'].value);f.elements['sub'].innerHTML=opts(subs.map(b=>[b.code,b.code+' '+b.name]),first?x.sub:undefined);refresh(first)}
 f.elements['category'].onchange=()=>update();f.elements['sub'].onchange=()=>refresh();update(true);
-bind('item',(s,v)=>{for(const [k,,t] of fields)if(t==='number')v[k]=Number(v[k]);item(s,v,edit.item)});
-m.insertAdjacentHTML('beforeend',section('品號清單',`<div class="actions"><input id="search" placeholder="搜尋品號或品名"><select id="filterCat">${opts([['','全部類別'],...cats])}</select><select id="filterGrade">${opts([['','全部等級'],...grades])}</select></div><div id="itemList"></div>`));
-function listing(){const q=$('search').value.toLowerCase();$('itemList').innerHTML=table(['品號','品名','等級','單位','狀態','操作'],s.items.filter(x=>(x.id+x.name).toLowerCase().includes(q)&&(!$('filterCat').value||x.category===$('filterCat').value)&&(!$('filterGrade').value||x.grade===$('filterGrade').value)).map(x=>[esc(x.id),esc(x.name),esc(x.grade),esc(x.unit),x.active?'啟用':'停用',btn('item',x.id,'編輯')+' '+btn('toggleItem',x.id,x.active?'停用':'啟用')]))}
-for(const id of ['search','filterCat','filterGrade'])$(id).oninput=listing;listing();
+if(x.id){f.elements.category.disabled=true;f.elements.sub.disabled=true;}
+bind('item',(s,v)=>{if(x.id){v.category=x.category;v.sub=x.sub;}for(const [k,,t] of fields)if(t==='number')v[k]=Number(v[k]);item(s,v,edit.item)});
+m.insertAdjacentHTML('beforeend',section('品號清單',`<div class="actions"><input id="search" placeholder="搜尋品號或品名"><select id="filterCat">${opts([['','全部類別'],...cats])}</select></div><div id="itemList"></div>`));
+function listing(){const q=$('search').value.toLowerCase();$('itemList').innerHTML=table(['品號','品名','單位','狀態','操作'],s.items.filter(x=>(x.id+x.name).toLowerCase().includes(q)&&(!$('filterCat').value||x.category===$('filterCat').value)).map(x=>[esc(x.id),esc(x.name),esc(x.unit),x.active?'啟用':'停用',btn('item',x.id,'編輯')+' '+btn('toggleItem',x.id,x.active?'停用':'啟用')]))}
+for(const id of ['search','filterCat'])$(id).oninput=listing;listing();
 }
 if(page==='warehouses'){
 const l=s.locations.find(x=>x.id===edit.loc)||{},w=s.warehouses.find(x=>x.id===edit.wh);
